@@ -35,6 +35,19 @@ pub async fn start_distributed_object_store(
         .clone()
         .spawn_refresh(config.registry_refresh_secs);
 
+    // 接入节点注册到 node_registry（键前缀 a\0），供运维侧发现全部网关实例
+    if let Some(reg_cfg) = &config.raft_registry {
+        if config.node_id > 0 && !config.advertise_addr.trim().is_empty() {
+            let _access_reg = spawn_access_registration(
+                reg_cfg.clone(),
+                config.node_id,
+                config.advertise_addr.clone(),
+            );
+        } else {
+            log::warn!("access 节点未配置 node_id / advertise_addr，跳过 node_registry 注册");
+        }
+    }
+
     let meta = RaftMetaClient::new(
         config.raft_meta.endpoints.clone(),
         config.raft_meta.group_id.clone(),
@@ -59,3 +72,38 @@ pub async fn start_distributed_object_store(
     axum::serve(listener, router).await?;
     Ok(())
 }
+
+/// 周期性把本 access 节点写入 node_registry（键前缀 a\0，与数据节点 d\0 区分）
+fn spawn_access_registration(
+    config: laoflchdb_raw_store_service::RaftRegistryConfig,
+    node_id: u64,
+    addr: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if config.endpoints.is_empty() {
+            log::warn!("access 未配置 raft_registry.endpoints，跳过 node_registry 注册");
+            return;
+        }
+        let interval = config.register_interval_secs.max(1);
+        loop {
+            let entry = laoflchdb_raw_store_service::registry::RegistryEntry {
+                node_id,
+                addr: addr.clone(),
+                updated_at: laoflchdb_raw_store_service::registry::now_secs(),
+                kind: "access".to_string(),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            };
+            let key = laoflchdb_raw_store_service::registry::access_registry_key(node_id);
+            match laoflchdb_raw_store_service::registry::put_registry_entry(&config, key, &entry)
+                .await
+            {
+                Ok(()) => {
+                    log::debug!("access 已注册到 node_registry: node_id={node_id}, addr={addr}")
+                }
+                Err(e) => log::warn!("access 注册失败: {e}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+        }
+    })
+}
+

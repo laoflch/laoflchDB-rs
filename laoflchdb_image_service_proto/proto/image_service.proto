@@ -25,6 +25,9 @@ service ImageService {
   rpc UpdateImageMetadata(UpdateImageMetadataRequest) returns (UpdateImageMetadataResponse);
   // 对已保存的图片建立向量索引（独立索引接口）
   rpc IndexImage(IndexImageRequest) returns (IndexImageResponse);
+  // 直接对图片字节做向量化并写入向量索引（不读取/不写入对象存储；
+  // 用于图片寄存在外部 S3、索引仍在 laoflchdb 的场景）
+  rpc IndexImageBytes(IndexImageBytesRequest) returns (IndexImageResponse);
   // 图片自动分类（HDBSCAN 聚类，结果仅返回不写入全文索引）
   rpc ClassifyImages(ClassifyImagesRequest) returns (ClassifyImagesResponse);
   // 已保存人脸自动分类（HDBSCAN 聚类，复用图片分类流程，默认向量索引 face）
@@ -307,6 +310,19 @@ message IndexImageResponse {
   string embedding_id = 3;
   int32 embedding_dim = 4;
   ImageMetadata metadata = 5;
+}
+
+// ── IndexImageBytes 直接对图片字节建立向量索引（不读写本地对象存储）──
+
+message IndexImageBytesRequest {
+  // 图片二进制数据
+  bytes image_data = 1;
+  // 向量 ID（向量索引 node id，必须可解析为 uint64，建议与外部存储 key 一致）
+  string key = 2;
+  // 向量化模型（默认 jina-clip-v2）
+  string model_name = 3;
+  // 索引名称（默认 image）
+  string index_name = 4;
 }
 
 // ── ClassifyImages 图片自动分类（HDBSCAN）────────────────────────────

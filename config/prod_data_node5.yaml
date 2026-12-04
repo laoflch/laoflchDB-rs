@@ -2,7 +2,7 @@
 # laoflchDB 分布式对象存储 —— 数据节点（data node 5）：raw-store-5
 #
 # 只启动 raw_store 数据面（chunk 直写本地文件），不提供 S3 接入。
-#   - 节点注册写入外部 Raft 集群的 raw_registry 组，供 access 节点发现
+#   - 节点注册写入外部 Raft 集群的 node_registry 组，供 access 节点发现
 #   - 对象 / 桶元数据由 access 节点写入 objmeta 组，本节点不参与
 #
 #   node_id        : 5
@@ -55,7 +55,7 @@ raw_store:
       - "raft-node-3:29999"
       - "raft-node-4:29999"
       - "raft-node-5:29999"
-    group_id: "raw_registry"
+    group_id: "node_registry"
     register_interval_secs: 10
 
 # 数据节点不提供 S3 接入（distributed_object_store 段整体省略）

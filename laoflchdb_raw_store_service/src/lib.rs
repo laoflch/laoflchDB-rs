@@ -79,7 +79,7 @@ pub struct RaftRegistryConfig {
 }
 
 fn default_registry_group() -> String {
-    "raw_registry".to_string()
+    "node_registry".to_string()
 }
 
 /// raw_store gRPC 服务实现

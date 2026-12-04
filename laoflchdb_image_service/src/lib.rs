@@ -508,6 +508,13 @@ impl proto::image_service_server::ImageService for std::sync::Arc<ImageServiceIm
         self.as_ref().index_image(request).await
     }
 
+    async fn index_image_bytes(
+        &self,
+        request: tonic::Request<IndexImageBytesRequest>,
+    ) -> std::result::Result<tonic::Response<IndexImageResponse>, tonic::Status> {
+        self.as_ref().index_image_bytes(request).await
+    }
+
     async fn classify_images(
         &self,
         request: tonic::Request<ClassifyImagesRequest>,
@@ -1876,6 +1883,103 @@ impl ImageService for ImageServiceImpl {
                 embedding_id: eid,
                 embedding_dim: edim,
                 metadata: Some(meta),
+            }))
+        }
+        #[cfg(not(feature = "auto_index"))]
+        {
+            let _ = request;
+            Ok(Response::new(IndexImageResponse {
+                success: false,
+                message: "auto_index feature 未启用，图片索引不可用".to_string(),
+                embedding_id: String::new(),
+                embedding_dim: 0,
+                metadata: None,
+            }))
+        }
+    }
+
+    /// 直接对图片二进制做向量化并写入向量索引，不读取也不写入对象存储。
+    /// 用于图片寄存在外部 S3（如分布式对象存储）而索引仍在 laoflchdb 的场景：
+    /// 调用方传入图片字节与数字 key，服务端直接做 CLIP 向量化并插入指定向量索引，
+    /// 不要求本地存在对象与元数据。
+    async fn index_image_bytes(
+        &self,
+        request: Request<IndexImageBytesRequest>,
+    ) -> Result<Response<IndexImageResponse>, Status> {
+        #[cfg(feature = "auto_index")]
+        {
+            let req = request.into_inner();
+            if req.image_data.is_empty() {
+                return Ok(Response::new(IndexImageResponse {
+                    success: false,
+                    message: "图片数据为空".to_string(),
+                    embedding_id: String::new(),
+                    embedding_dim: 0,
+                    metadata: None,
+                }));
+            }
+            if req.key.parse::<u64>().is_err() {
+                return Ok(Response::new(IndexImageResponse {
+                    success: false,
+                    message: format!("key 必须可解析为 uint64 数字 ID: {}", req.key),
+                    embedding_id: String::new(),
+                    embedding_dim: 0,
+                    metadata: None,
+                }));
+            }
+            let index_name = if req.index_name.is_empty() {
+                "image".to_string()
+            } else {
+                req.index_name.clone()
+            };
+            let model_name = if req.model_name.is_empty() {
+                "jina-clip-v2".to_string()
+            } else {
+                req.model_name.clone()
+            };
+
+            // 1. 直接对传入字节做向量化（不依赖本地对象与元数据）
+            let (embedding, _dim) = self
+                .generate_image_embedding(&req.image_data, &model_name, &index_name)
+                .await
+                .map_err(|e| Status::internal(format!("图片向量化失败: {}", e)))?;
+
+            // 2. 插入向量索引；已存在时删旧节点重插，避免模型更新后向量过期
+            let mut insert_result = self
+                .index_image_with_embedding(embedding.clone(), &req.key, &index_name)
+                .await;
+            if let Err(e) = &insert_result {
+                if e.to_string().contains("already exists") {
+                    if let Some(embedding_svc) = &self.embedding_service {
+                        if let Ok(id) = req.key.parse::<u64>() {
+                            use laoflchdb_embedding_service::proto::DeleteEmbeddingRequest;
+                            let del_req = tonic::Request::new(DeleteEmbeddingRequest {
+                                id,
+                                index_name: index_name.clone(),
+                            });
+                            if embedding_svc.delete_embedding(del_req).await.is_ok() {
+                                insert_result = self
+                                    .index_image_with_embedding(embedding, &req.key, &index_name)
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
+            let (eid, edim) = insert_result
+                .map_err(|e| Status::internal(format!("向量索引失败: {}", e)))?;
+
+            info!(
+                "图片字节直接向量索引成功（未落本地存储）: key='{}', index='{}', model='{}', dim={}",
+                req.key, index_name, model_name, edim
+            );
+
+            Ok(Response::new(IndexImageResponse {
+                success: true,
+                message: "OK".to_string(),
+                embedding_id: eid,
+                embedding_dim: edim,
+                metadata: None,
             }))
         }
         #[cfg(not(feature = "auto_index"))]

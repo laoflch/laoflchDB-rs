@@ -172,7 +172,7 @@ graph_service:
 #       - raft-node-1:29999
 #       - raft-node-2:29999
 #       - raft-node-3:29999
-#     group_id: raw_registry
+#     group_id: node_registry
 #     register_interval_secs: 10
 
 # 分布式对象存储 —— S3 网关（每个网关节点均提供完整 S3 接入）
@@ -198,7 +198,7 @@ graph_service:
 #       - raft-node-2:29999
 #       - raft-node-3:29999
 #     group_id: objmeta               # 对象 / 桶元数据
-#     registry_group_id: raw_registry # raw_store 节点注册
+#     registry_group_id: node_registry # raw_store 节点注册
 
 
 # Log configuration

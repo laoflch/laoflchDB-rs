@@ -99,8 +99,8 @@ raft_service:
         - { id: 3, addr: "raft-node-3:29999" }
         - { id: 4, addr: "raft-node-4:29999" }
         - { id: 5, addr: "raft-node-5:29999" }
-    - group_id: "raw_registry"
-      name: "raw_registry"
+    - group_id: "node_registry"
+      name: "node_registry"
       node_id: 5
       self_addr: "raft-node-5:29999"
       bootstrap: false

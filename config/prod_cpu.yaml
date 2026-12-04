@@ -1,0 +1,293 @@
+# laoflchDB Production Configuration
+
+# Database configuration
+db_path: /app/data
+index_path: /app/indexes
+model_path: /app/model
+
+# Vector service configuration
+vector_service:
+  enabled: true
+  auto_load: true
+  # 可指定启动时加载的模型名称列表（空列表表示加载 candle 目录下所有有效模型）
+  #load_models: ["bge-small-zh-v1.5", "bge-m3", "jina-clip-v2", "siglip2"]
+  load_models: ["bge-m3", "jina-clip-v2"]
+  # 是否使用 CUDA GPU 加速（false=CPU，避免多屏卡顿）
+  use_cuda: false
+  # 是否加载双塔模型的文本编码器（如 jina-clip-v2 的文本塔，用于文搜图）
+  # 显存不足时设为 false 可节省一份文本塔权重
+  text_encoder_enabled: true
+  # 文本编码器加载设备: "cpu" / "gpu" / "cuda"（留空则跟随 use_cuda）
+  # 例如视觉塔跑 GPU、文本塔跑 CPU 时设: text_encoder_device: cpu
+  text_encoder_device: cpu
+
+# 嵌入向量索引服务配置
+embedding_index:
+  enabled: true
+  startup_mode: snapshot
+  
+  kv_db_path: /app/laoflch_hnsw_data
+  snapshot_path: /app/laoflch_hnsw_snapshots
+ # 搜索参数上限配置
+  max_filter_multiplier: 20.0      # 过滤候选的最大倍数（0=不限制）
+  max_filter_iterations: 10         # 过滤的最大迭代次数（0=不限制）
+  max_search_distance: 0.0          # 搜索结果的最大距离（0=不限制）
+  indices:
+    - name: default
+      dim: 512
+      m: 32
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 1000000
+      distance_metric: Cosine
+    - name: image
+      dim: 1024
+      m: 16
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 1000000
+      distance_metric: Cosine
+    - name: face
+      dim: 512
+      m: 16
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 1000000
+      distance_metric: Cosine
+    - name: memory
+      dim: 768
+      m: 16
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 50000
+      distance_metric: Cosine
+    - name: agent_memory
+      dim: 1024
+      m: 16
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 1000000
+      distance_metric: Cosine
+      storage_format: protobuf
+    - name: face_class
+      dim: 512
+      m: 16
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 1000000
+      distance_metric: Cosine
+      storage_format: protobuf
+    # Markdown 文本向量索引（laoflchMD 全文索引的向量检索，bge-m3 模型输出 1024 维）
+    - name: text_md
+      dim: 1024
+      m: 16
+      ef_construction: 200
+      ef_search: 50
+      max_elements: 1000000
+      distance_metric: Cosine
+
+# 对象存储服务配置（S3 兼容，基于 RocksDB BlobDB）
+object_store:
+  enabled: true
+  db_path: /app/laoflch_db_oss
+  # BlobDB 配置（大对象存储）
+  blob_db:
+    enabled: true
+    min_blob_size: 32768          # 大于此值的数据存到 BlobDB（0=全部存 BlobDB）　32KB
+    blob_file_size: 268435456  # 每个 Blob 文件最大 256MB
+    blob_compression_type: zstd
+    #enable_blob_garbage_collection: true
+    #blob_garbage_collection_age_cutoff: 0.25
+  # S3 协议访问密钥（用于标准 S3 端口认证）
+  s3_access_key: admin
+  s3_secret_key: laoflchdb
+  s3_region: us-east-1
+
+# 图片服务配置（基于对象存储，自动生成三种缩略图）
+image_service:
+  enabled: true
+  default_bucket: images
+   # 图片重复检测距离阈值（Cosine 距离 < 此值视为重复，默认 0.0001）
+  image_duplicate_distance: 0.000002
+  # 图片上传并发上限（同时进入上传/推理流程的请求数；0 = 不限制）
+  # 超过上限时 upload_image 直接返回 resource_exhausted，避免请求堆进 runtime
+  upload_concurrency: 2
+
+# 人脸服务配置（SCRFD 检测 + ArcFace 特征提取，基于 ort (ONNX Runtime)，支持 CUDA）
+face_service:
+  enabled: true
+  model_dir: /app/model
+  scrfd_model_file: scrfd_10g.onnx
+  arcface_model_file: arcface_w600k_r50.onnx
+  det_threshold: 0.5
+  max_faces: 0
+  # 人脸重复检测距离阈值（Cosine 距离 < 此值视为重复人脸，默认 0.01）
+  face_duplicate_distance: 0.01
+  # 人脸相似度判定阈值（点积 >= 此值视为同一人，默认 0.5）
+  same_person_threshold: 0.5
+  # 纯 CPU 运行：ONNX Runtime 走 CPU ExecutionProvider
+  use_gpu: false
+
+# 文本摘要服务配置（基于 candle + T5/Flan-T5，支持中英文）
+text_summarize:
+  enabled: true
+  model_path: /app/model/mt5-xlsum
+  use_cuda: false
+  dtype: f32
+  max_input_tokens: 10240
+  default_max_length: 150
+  default_min_length: 40
+  # XLSum 直接对文档生成摘要，无需任务前缀
+  prefix_zh: ""
+  prefix_en: ""
+
+# 精排服务配置（基于 candle + bge-reranker-v2-m3，OpenAI 兼容 /v1/rerank）
+# 两模型均以 fp16 加载，8GB 显存可同时容纳（各自约 1.1GB）
+reranker:
+  enabled: true
+  model_path: /app/model/bge-reranker-v2-m3
+  use_cuda: false
+  dtype: f32
+  max_seq_len: 1024
+
+# 图服务配置（内置属性图 GraphQL schema，支持查询与增删改；数据存于 kv_rocksdb）
+# gRPC: laoflchdb.graph.GraphService/Execute
+# REST: POST /graphql
+graph_service:
+  enabled: true
+  db_path: /app/laoflch_db_graph   # kv_rocksdb 数据目录
+  schema_name: graph                 # 引擎 schema 名称
+  table_name: graph                  # 图数据所在 table（RocksDB column family）
+  max_page_size: 1000                # 单次查询最大返回条数（0=不限制）
+
+# 分布式对象存储 —— raw_store 数据面节点（chunk 直写文件系统，gRPC 默认 29998）
+# raw_store:
+#   enabled: false
+#   address: 0.0.0.0:29998
+#   node_id: 1
+#   advertise_addr: raw-store-1:29998
+#   data_path: /app/laoflch_raw_store
+#   fsync: true
+#   shard_depth: 2
+#   raft_registry:
+#     endpoints:
+#       - raft-node-1:29999
+#       - raft-node-2:29999
+#       - raft-node-3:29999
+#     group_id: node_registry
+#     register_interval_secs: 10
+
+# 分布式对象存储 —— S3 网关（每个网关节点均提供完整 S3 接入）
+# distributed_object_store:
+#   enabled: false
+#   listen_addr: 0.0.0.0:19001
+#   s3_access_key: admin
+#   s3_secret_key: laoflchdb
+#   s3_region: us-east-1
+#   chunk_size_bytes: 4194304        # 4MB 分块
+#   replication_factor: 3
+#   write_quorum: 2
+#   raw_store_seeds:
+#     - raw-store-1:29998
+#     - raw-store-2:29998
+#     - raw-store-3:29998
+#   registry_ttl_secs: 60
+#   registry_refresh_secs: 10
+#   vnodes_per_node: 128
+#   raft_meta:
+#     endpoints:
+#       - raft-node-1:29999
+#       - raft-node-2:29999
+#       - raft-node-3:29999
+#     group_id: objmeta               # 对象 / 桶元数据
+#     registry_group_id: node_registry # raw_store 节点注册
+
+
+# Log configuration
+log_level: info
+
+# Default permission policy: allow or deny
+default_policy: allow
+
+# Runtime mode: multi_thread or single_thread
+# Use single_thread for environments with thread creation restrictions
+runtime_mode: multi_thread
+
+# Access protocols configuration
+access_protocols:
+  # gRPC Admin Service
+  - protocol: grpc
+    enabled: true
+    addr: 0.0.0.0:29777
+    service_id: grpc_admin
+
+  # REST Admin Service
+  - protocol: rest
+    enabled: true
+    addr: 0.0.0.0:38080
+    service_id: rest_admin
+
+     # S3 兼容协议（标准 S3 API，AWS Signature V4 签名验证）
+  - protocol: s3
+    enabled: true
+    addr: 0.0.0.0:19000
+    service_id: s3_service
+
+# Permissions configuration
+permissions:
+  - service_id: grpc_admin
+    default_policy: allow
+    allowed_actions:
+      - get
+      - put
+      - delete
+      - create_table
+      - drop_table
+      - list_tables
+      - list_table_cols
+      - add_row
+      - get_row
+      - update_row
+      - delete_row
+      - get_all_meta
+      - get_schema_info
+      - get_table_meta
+      - query
+
+  - service_id: rest_admin
+    default_policy: allow
+    allowed_actions:
+      - get
+      - put
+      - delete
+      - create_table
+      - drop_table
+      - list_tables
+      - list_table_cols
+      - add_row
+      - get_row
+      - update_row
+      - delete_row
+      - get_all_meta
+      - get_schema_info
+      - get_table_meta
+      - query
+
+  - service_id: grpc_test
+    default_policy: allow
+    allowed_actions:
+      - get
+      - put
+      - delete
+      - create_table
+      - drop_table
+      - list_tables
+      - list_table_cols
+      - add_row
+      - get_row
+      - update_row
+      - delete_row
+      - get_all_meta
+      - get_schema_info
+      - get_table_meta
+      - query

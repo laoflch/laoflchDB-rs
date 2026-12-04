@@ -9,7 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-const REGISTRY_PREFIX: &[u8] = b"r\0";
+/// 数据节点前缀（类型全名，新增类型不会与本前缀冲突）
+const DATA_PREFIX: &[u8] = b"data\0";
+/// 接入节点前缀（仅用于跳过，不参与分片）
+const ACCESS_PREFIX: &[u8] = b"access\0";
+/// 兼容旧前缀：`d\0`（0.1.16 试运行）与 `r\0`（0.1.15 及更早）
+const LEGACY_PREFIXES: &[&[u8]] = &[b"d\0", b"r\0"];
 
 pub struct RawStoreRegistry {
     seeds: Vec<String>,
@@ -59,7 +64,13 @@ impl RawStoreRegistry {
             Ok(entries) => {
                 let now = now_secs();
                 for (key, value) in entries {
-                    if !key.starts_with(REGISTRY_PREFIX) {
+                    // access 节点（a\0）不参与数据分片，直接跳过
+                    if key.starts_with(ACCESS_PREFIX) {
+                        continue;
+                    }
+                    if !key.starts_with(DATA_PREFIX)
+                        && !LEGACY_PREFIXES.iter().any(|p| key.starts_with(p))
+                    {
                         continue;
                     }
                     let entry: RegistryEntry = match serde_json::from_slice(&value) {

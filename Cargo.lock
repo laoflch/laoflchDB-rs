@@ -3909,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "laoflchDB-rust"
-version = "0.1.14+468f51698373804b138ee399a3bd61bab5f338d8"
+version = "0.1.16+717cb411c452918dbc495a02029a9cb5a933d3e3"
 dependencies = [
  "async-trait",
  "axum 0.7.9",
@@ -4588,7 +4588,7 @@ dependencies = [
 
 [[package]]
 name = "lsql"
-version = "0.1.14+468f51698373804b138ee399a3bd61bab5f338d8"
+version = "0.1.15+717cb411c452918dbc495a02029a9cb5a933d3e3"
 dependencies = [
  "clap",
  "laoflchdb_client",

@@ -1,11 +1,21 @@
 //! 分布式对象存储配置
 
+use laoflchdb_raw_store_service::RaftRegistryConfig;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DistributedObjectStoreConfig {
     #[serde(default)]
     pub enabled: bool,
+    /// 本 access 节点编号（用于注册到 node_registry，0 表示不注册）
+    #[serde(default)]
+    pub node_id: u64,
+    /// 对外可访问地址（注册值，形如 s3-access-1:19001）
+    #[serde(default)]
+    pub advertise_addr: String,
+    /// 可选的接入节点注册配置（写入 node_registry 组，键前缀 a\0）
+    #[serde(default)]
+    pub raft_registry: Option<RaftRegistryConfig>,
     /// 分布式 S3 网关监听地址
     #[serde(default = "default_listen_addr")]
     pub listen_addr: String,
@@ -82,7 +92,7 @@ fn default_vnodes() -> usize {
     128
 }
 fn default_registry_group() -> String {
-    "raw_registry".to_string()
+    "node_registry".to_string()
 }
 
 impl DistributedObjectStoreConfig {

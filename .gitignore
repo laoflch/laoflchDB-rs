@@ -38,3 +38,6 @@ __pycache__/
 tests_python/rpc_pb2.py
 tests_python/rpc_pb2_grpc.py
 tests_python/rpc.proto
+
+# 本地备份/临时产物
+*.bak_*

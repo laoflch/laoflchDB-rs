@@ -33,7 +33,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── 可配置项 ──
 NETWORK="${NETWORK:-laoflchdb-net}"
-IMAGE="${IMAGE:-laoflchdb-raft:0.1.14}"
+IMAGE="${IMAGE:-laoflchdb-raft:latest}"
 NODE_COUNT="${NODE_COUNT:-5}"          # 集群节点数（同时也是组数，滑动窗口一组一个）
 GROUP_SIZE="${GROUP_SIZE:-3}"          # 每组节点数（滑动窗口宽度，须 <= NODE_COUNT）
 BASE_PORT="${BASE_PORT:-29999}"        # node-1 宿主端口，后续节点依次 +1
@@ -259,7 +259,7 @@ ensure_image() {
         if [ "${ALLOW_IMAGE_OVERWRITE:-0}" != "1" ]; then
             echo "错误：target/release/laoflchdb 或 ldb 比镜像 $IMAGE 新，但 $IMAGE 已存在。" >&2
             echo "      默认不覆盖已发布的 tag（避免丢失回滚点）。请任选其一：" >&2
-            echo "      1) 用新 tag：IMAGE=laoflchdb-raft:0.1.15 ./deploy_raft_cluster.sh up" >&2
+            echo "      1) 用新 tag：IMAGE=laoflchdb-raft:latest ./deploy_raft_cluster.sh up" >&2
             echo "      2) 明确允许覆盖：ALLOW_IMAGE_OVERWRITE=1 ./deploy_raft_cluster.sh up" >&2
             exit 1
         fi
@@ -291,7 +291,11 @@ start_containers() {
         echo "  [node-$i] $name  (gRPC 宿主 $hp -> $CONTAINER_PORT, REST 宿主 $(host_rest_port "$i") -> $CONTAINER_REST_PORT)"
         docker run -d --name "$name" \
             --network "$NETWORK" \
+            --restart unless-stopped \
             --security-opt seccomp=unconfined \
+            --log-opt max-size=100m \
+            --log-opt max-file=3 \
+            -e "RUST_LOG=${RUST_LOG:-warn}" \
             -p "$hp:$CONTAINER_PORT" \
             -p "$(host_rest_port "$i"):$CONTAINER_REST_PORT" \
             -v "${DATA_ROOT}/raft-node-${i}:/app/laoflch_raft_data" \

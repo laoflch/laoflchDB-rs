@@ -3,10 +3,10 @@
 #
 # 只启动分布式 S3 网关，不存任何数据：
 #   - 对象 / 桶 / multipart 元数据写入外部 Raft 集群的 objmeta 组
-#   - 通过 raw_registry 组 + 静态种子发现全部 5 个数据节点（raw-store-1..5）
+#   - 通过 node_registry 组 + 静态种子发现全部 5 个数据节点（raw-store-1..5）
 #   - chunk 按一致性哈希 3 副本写入数据节点
 #
-# 静态种子错开（其余节点由 raw_registry 自动发现）：
+# 静态种子错开（其余节点由 node_registry 自动发现）：
 #   access-2 -> raw-store-3, raw-store-4
 # =============================================================================
 
@@ -58,6 +58,18 @@ distributed_object_store:
   registry_ttl_secs: 60
   registry_refresh_secs: 10
   vnodes_per_node: 128
+  # access 注册到 node_registry（键前缀 access），与数据节点 data 前缀区分
+  node_id: 2
+  advertise_addr: "s3-access-2:19001"
+  raft_registry:
+    endpoints:
+      - "raft-node-1:29999"
+      - "raft-node-2:29999"
+      - "raft-node-3:29999"
+      - "raft-node-4:29999"
+      - "raft-node-5:29999"
+    group_id: "node_registry"
+    register_interval_secs: 10
   raft_meta:
     endpoints:
       - "raft-node-1:29999"
@@ -66,7 +78,7 @@ distributed_object_store:
       - "raft-node-4:29999"
       - "raft-node-5:29999"
     group_id: "objmeta"
-    registry_group_id: "raw_registry"
+    registry_group_id: "node_registry"
 
 # 不启用主程序自带协议入口（S3 独立监听 19001）
 access_protocols: []
