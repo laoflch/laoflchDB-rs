@@ -153,10 +153,22 @@ reranker:
 # REST: POST /graphql
 graph_service:
   enabled: true
-  db_path: /app/laoflch_db_graph   # kv_rocksdb 数据目录
+  db_path: /app/laoflch_db_graph   # kv_rocksdb 数据目录（多图共用同一引擎，按 table 区分）
   schema_name: graph                 # 引擎 schema 名称
-  table_name: graph                  # 图数据所在 table（RocksDB column family）
+  table_name: graph                  # 顶层单图配置（graphs 为空时作为 default 图；保持向后兼容）
   max_page_size: 1000                # 单次查询最大返回条数（0=不限制）
+  default_graph: media               # 请求不带 graph 时用哪张图
+  graphs:                            # 多图：图名 → 存储；同 db_path 共享引擎，不同 table 互不干扰
+    media:                           # 影视关系图（电影/剧集 ↔ 主演）
+      db_path: /app/laoflch_db_graph
+      schema_name: graph
+      table_name: graph
+      max_page_size: 1000
+    sandbox:                         # 预留：测试/实验图，独立 table
+      db_path: /app/laoflch_db_graph
+      schema_name: graph
+      table_name: graph_sandbox
+      max_page_size: 1000
 
 # 分布式对象存储 —— raw_store 数据面节点（chunk 直写文件系统，gRPC 默认 29998）
 # raw_store:
@@ -216,7 +228,7 @@ access_protocols:
   # gRPC Admin Service
   - protocol: grpc
     enabled: true
-    addr: 0.0.0.0:29777
+    addr: 0.0.0.0:19777
     service_id: grpc_admin
 
   # REST Admin Service

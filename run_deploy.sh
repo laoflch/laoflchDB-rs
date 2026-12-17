@@ -100,7 +100,7 @@ run_container() {
     $DOCKER run -d --name "$CONTAINER" \
       --gpus all \
       -p 19000:19000 \
-      -p 29777:29777 \
+      -p 19777:19777 \
       -p 38080:38080 \
       -e LD_LIBRARY_PATH=/usr/local/cuda/lib64 \
       -e RUST_LOG=info \
@@ -170,7 +170,7 @@ case "${1:-}" in
         echo "  build-2404     - 在 ubuntu:24.04 容器内编译（生产产物，glibc 2.39）"
         echo "  build          - 宿主直编（仅本地调试，产物不能进 24.04 镜像）"
         echo "  docker-build   - 构建镜像 ${IMAGE}"
-        echo "  docker-run     - 启动容器（--gpus all，端口 19000/29777/38080，接入 laoflchdb-net）"
+        echo "  docker-run     - 启动容器（--gpus all，端口 19000/19777/38080，接入 laoflchdb-net）"
         echo "  docker-stop    - 停止并删除容器"
         echo "  docker-logs    - 跟随日志"
         echo "  docker-status  - 查看容器状态"

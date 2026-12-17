@@ -547,8 +547,11 @@ service ImageService {
 |------|------|------|
 | success | bool | 操作是否成功 |
 | version | string | 版本号 |
-| build_info | string | 构建信息（Git commit hash） |
+| build_info | string | 构建信息（Rust 版本 + 构建变体 + feature 列表） |
 | message | string | 错误信息 |
+| features | repeated string | 编译期启用的 Cargo feature 列表（如 `["cuda"]`）；纯 CPU 构建为空 |
+| build_variant | string | 构建变体：`cuda` = 链接 CUDA 运行时库（需 GPU 驱动）；`cpu` = 不链接任何 CUDA 库 |
+| feature_note | string | 变体说明文本，便于判断该二进制能否在无 GPU 机器上直接运行 |
 
 ---
 

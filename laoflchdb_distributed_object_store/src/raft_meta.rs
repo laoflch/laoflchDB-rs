@@ -8,7 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
 
-const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+// objmeta 组的全量 Scan 响应会随对象数量线性增长，已超过 16MB。
+// 临时放宽到 256MB，保证 S3 列举可用；根治方案是给 ScanRequest 增加
+// prefix/limit/continuation 做服务端分页（见 raft_kv proto）。
+const MAX_MESSAGE_SIZE: usize = 256 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct RaftMetaClient {

@@ -376,17 +376,30 @@ impl LaoflchDBServer {
         // 创建图服务（如果配置启用）：内置属性图 GraphQL schema，数据存于 kv_rocksdb
         let graph_service = match &config.graph_service {
             Some(graph_cfg) if graph_cfg.enabled => {
-                let graph_config = laoflchdb_graph_service::GraphServiceConfig {
-                    db_path: graph_cfg.db_path.clone(),
-                    schema_name: graph_cfg.schema_name.clone(),
-                    table_name: graph_cfg.table_name.clone(),
-                    max_page_size: graph_cfg.max_page_size,
-                };
-                match laoflchdb_graph_service::GraphServiceImpl::new(&graph_config).await {
+                // 多图：graphs 非空时按配置逐张加载；为空则把顶层配置作为默认图（向后兼容）
+                let entries: Vec<(String, laoflchdb_graph_service::GraphServiceConfig)> =
+                    if graph_cfg.graphs.is_empty() {
+                        vec![("default".to_string(), graph_cfg.to_service_config())]
+                    } else {
+                        let mut list: Vec<_> = graph_cfg
+                            .graphs
+                            .iter()
+                            .map(|(name, cfg)| (name.clone(), cfg.to_service_config()))
+                            .collect();
+                        list.sort_by(|a, b| a.0.cmp(&b.0));
+                        list
+                    };
+                match laoflchdb_graph_service::GraphServiceImpl::new_multi(
+                    entries,
+                    graph_cfg.default_graph.clone(),
+                )
+                .await
+                {
                     Ok(svc) => {
                         info!(
-                            "图服务已启动: db_path={}, table={}",
-                            graph_cfg.db_path, graph_cfg.table_name
+                            "图服务已启动: 图={:?}, 默认图={}",
+                            svc.graph_names(),
+                            svc.default_graph_name()
                         );
                         Some(Arc::new(svc))
                     }

@@ -41,3 +41,7 @@ tests_python/rpc.proto
 
 # 本地备份/临时产物
 *.bak_*
+
+# 交叉编译输出目录（本地构建）
+target-docker/
+target-laof/

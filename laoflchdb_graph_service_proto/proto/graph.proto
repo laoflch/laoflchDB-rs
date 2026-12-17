@@ -15,6 +15,8 @@ message GraphQLRequest {
   string variables_json = 2;
   // 操作名称（查询文本含多个操作时指定，可为空）
   string operation_name = 3;
+  // 目标图名（多图部署时选择；为空则使用默认图）
+  string graph = 4;
 }
 
 message GraphQLResponse {

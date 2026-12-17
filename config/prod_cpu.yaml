@@ -218,7 +218,7 @@ access_protocols:
   # gRPC Admin Service
   - protocol: grpc
     enabled: true
-    addr: 0.0.0.0:29777
+    addr: 0.0.0.0:19777
     service_id: grpc_admin
 
   # REST Admin Service

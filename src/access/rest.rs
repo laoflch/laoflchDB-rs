@@ -154,6 +154,7 @@ impl RestService {
         let mut main_router = Router::new()
             // 公开路由（不需要认证）
             .route("/health", get(health_handler))
+            .route("/version", get(version_handler))
             .route("/api/v1/login", post(login_handler))
             // 需要认证的基础路由
             .nest("/api/v1", auth_router)
@@ -651,6 +652,27 @@ async fn logout_handler(
 // 处理函数
 async fn health_handler() -> Json<ApiResponse<&'static str>> {
     Json(ApiResponse::success("OK"))
+}
+
+/// 版本信息（含构建变体与 feature 说明）
+#[derive(Serialize)]
+pub struct VersionInfo {
+    version: &'static str,
+    build_info: String,
+    build_variant: &'static str,
+    features: Vec<&'static str>,
+    feature_note: &'static str,
+}
+
+async fn version_handler() -> Json<ApiResponse<VersionInfo>> {
+    let (features, variant, note) = crate::build_info::summary();
+    Json(ApiResponse::success(VersionInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        build_info: format!("Rust {}", rustc_version_runtime::version()),
+        build_variant: variant,
+        features,
+        feature_note: note,
+    }))
 }
 
 async fn get_handler(

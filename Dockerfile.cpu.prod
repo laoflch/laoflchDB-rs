@@ -1,0 +1,28 @@
+# laoflchDB 纯 CPU 生产镜像（不链接 CUDA，不依赖 WSL 驱动库）
+# 构建前提：二进制必须在 ubuntu:24.04 容器内以 CPU feature（即不带 --features cuda）编译，
+# 保证 glibc 2.39 对齐，且 ldd 中不出现 libcuda / libcudart / libcublas / libcurand。
+#
+# 构建示例：
+#   docker build -t laoflchdb-cpu:0.1.16 -f Dockerfile.cpu.prod .
+FROM ubuntu:24.04
+
+ARG VERSION=0.1.16
+LABEL version="${VERSION}" variant="cpu"
+
+RUN mkdir -p /app/data /app/config /app/model /app/indexes \
+    /app/laoflch_hnsw_data /app/laoflch_hnsw_snapshots \
+    /app/laoflch_db_oss /app/laoflch_db_index /app/laoflch_db_graph
+
+WORKDIR /app
+
+COPY target/release/laoflchdb /app/laoflchdb
+COPY config/prod_cpu.yaml /app/config/prod_cpu.yaml
+
+EXPOSE 19000
+EXPOSE 29777
+EXPOSE 38080
+
+ENV RUST_LOG=info
+ENV DB_PATH=/app/data
+
+CMD ["/app/laoflchdb", "-c", "/app/config/prod_cpu.yaml", "start"]

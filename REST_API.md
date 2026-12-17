@@ -106,6 +106,40 @@ curl -X GET "http://localhost:8080/api/v1/get?schema=sys&table=user&key=1" \
 }
 ```
 
+### 4. 版本信息（含构建变体与 features）
+
+**端点**: `GET /version`（无需认证）
+
+**响应示例**（纯 CPU 构建）:
+```json
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "version": "0.1.16",
+    "build_info": "Rust 1.90.0",
+    "build_variant": "cpu",
+    "features": [],
+    "feature_note": "纯 CPU 构建：不链接任何 CUDA 库，无 GPU/驱动的机器可直接运行"
+  }
+}
+```
+
+**响应示例**（CUDA 构建）:
+```json
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "version": "0.1.16",
+    "build_info": "Rust 1.90.0",
+    "build_variant": "cuda",
+    "features": ["cuda"],
+    "feature_note": "CUDA 构建：动态链接 libcuda/libcudart/libcublas/libcurand，运行需 NVIDIA 驱动（容器需 nvidia runtime）"
+  }
+}
+```
+
 ---
 
 ### 2. 创建表

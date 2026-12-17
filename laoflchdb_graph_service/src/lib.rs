@@ -859,29 +859,101 @@ impl GraphQLOutcome {
 }
 
 /// 图服务实现
+///
+/// 支持多图：一个进程内可挂多张互相独立的图（各自的 table 与 schema），
+/// 通过 gRPC 请求里的 `graph` 字段选择；为空时使用默认图。
 pub struct GraphServiceImpl {
-    schema: Schema<QueryRoot, MutationRoot, EmptySubscription>,
+    /// 图名 → 该图的 GraphQL schema
+    instances: std::collections::HashMap<String, Schema<QueryRoot, MutationRoot, EmptySubscription>>,
+    /// 默认图名
+    default_name: String,
 }
 
 impl GraphServiceImpl {
-    /// 基于 kv_rocksdb 创建图服务
+    /// 单图模式（图名固定为 default）：基于 kv_rocksdb 创建图服务
     pub async fn new(
         config: &GraphServiceConfig,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let engine = KVRocksDBEngine::new(&EngineOptions {
-            db_path: config.db_path.clone(),
-            schema_name: config.schema_name.clone(),
-        })?;
-        engine.ensure_table(&config.table_name).await?;
-        let storage: Arc<dyn KvStorage> = Arc::new(engine);
-        Ok(Self::from_storage(
-            storage,
-            config.table_name.clone(),
-            config.max_page_size,
-        ))
+        Self::new_multi(vec![("default".to_string(), config.clone())], None).await
     }
 
-    /// 基于任意 KvStorage 创建图服务（便于测试与复用）
+    /// 多图模式：每个 (图名, 配置) 一张独立图；同 db_path 复用同一个 kv_rocksdb 引擎（不同 table）
+    pub async fn new_multi(
+        entries: Vec<(String, GraphServiceConfig)>,
+        default_name: Option<String>,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        if entries.is_empty() {
+            return Err("图服务未配置任何图".into());
+        }
+        // 同 db_path 的图共享一个引擎实例（RocksDB 同一目录只能开一次）
+        let mut engines: std::collections::HashMap<String, Arc<dyn KvStorage>> =
+            std::collections::HashMap::new();
+        let mut instances = std::collections::HashMap::new();
+
+        for (name, cfg) in entries {
+            let storage = if let Some(existing) = engines.get(&cfg.db_path) {
+                existing.clone()
+            } else {
+                let engine = KVRocksDBEngine::new(&EngineOptions {
+                    db_path: cfg.db_path.clone(),
+                    schema_name: cfg.schema_name.clone(),
+                })?;
+                let storage: Arc<dyn KvStorage> = Arc::new(engine);
+                engines.insert(cfg.db_path.clone(), storage.clone());
+                storage
+            };
+            storage.ensure_table(&cfg.table_name).await?;
+            let schema = Schema::build(QueryRoot, MutationRoot, EmptySubscription)
+                .data(GraphData {
+                    storage,
+                    table: cfg.table_name.clone(),
+                    max_page_size: cfg.max_page_size,
+                })
+                .finish();
+            log::info!("图已加载: name={}, table={}", name, cfg.table_name);
+            instances.insert(name, schema);
+        }
+
+        let default_name = default_name
+            .filter(|n| instances.contains_key(n))
+            .unwrap_or_else(|| {
+                if instances.contains_key("default") {
+                    "default".to_string()
+                } else {
+                    instances.keys().next().cloned().unwrap_or_default()
+                }
+            });
+
+        Ok(Self {
+            instances,
+            default_name,
+        })
+    }
+
+    /// 已加载的图名列表
+    pub fn graph_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.instances.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// 默认图名
+    pub fn default_graph_name(&self) -> &str {
+        &self.default_name
+    }
+
+    /// 按图名取 schema（空名 → 默认图）
+    fn schema_for(&self, graph: Option<&str>) -> Result<&Schema<QueryRoot, MutationRoot, EmptySubscription>, String> {
+        let name = graph
+            .map(|g| g.trim())
+            .filter(|g| !g.is_empty())
+            .unwrap_or(self.default_name.as_str());
+        self.instances
+            .get(name)
+            .ok_or_else(|| format!("图不存在: {}（可用: {}）", name, self.graph_names().join(",")))
+    }
+
+    /// 基于任意 KvStorage 创建图服务（便于测试与复用，图名固定 default）
     pub fn from_storage(
         storage: Arc<dyn KvStorage>,
         table_name: String,
@@ -894,16 +966,31 @@ impl GraphServiceImpl {
                 max_page_size,
             })
             .finish();
-        Self { schema }
+        let mut instances = std::collections::HashMap::new();
+        instances.insert("default".to_string(), schema);
+        Self {
+            instances,
+            default_name: "default".to_string(),
+        }
     }
 
     /// 执行 GraphQL 查询（gRPC 与 REST 共用）
     pub async fn execute_graphql(
         &self,
+        graph: Option<&str>,
         query: &str,
         variables: Option<serde_json::Value>,
         operation_name: Option<String>,
     ) -> GraphQLOutcome {
+        let schema = match self.schema_for(graph) {
+            Ok(s) => s,
+            Err(msg) => {
+                return GraphQLOutcome {
+                    data: serde_json::Value::Null,
+                    errors: vec![serde_json::json!({ "message": msg })],
+                }
+            }
+        };
         let mut request = async_graphql::Request::new(query);
         if let Some(variables) = variables {
             request = request.variables(async_graphql::Variables::from_json(variables));
@@ -914,7 +1001,7 @@ impl GraphServiceImpl {
             }
         }
 
-        let response = self.schema.execute(request).await;
+        let response = schema.execute(request).await;
         let data = serde_json::to_value(&response.data)
             .unwrap_or(serde_json::Value::Null);
         let errors = response
@@ -950,8 +1037,14 @@ impl proto::graph_service_server::GraphService for GraphServiceImpl {
             Some(req.operation_name)
         };
 
+        let graph_name = if req.graph.trim().is_empty() {
+            None
+        } else {
+            Some(req.graph.as_str())
+        };
+
         let outcome = self
-            .execute_graphql(&req.query, variables, operation_name)
+            .execute_graphql(graph_name, &req.query, variables, operation_name)
             .await;
 
         Ok(tonic::Response::new(proto::GraphQlResponse {

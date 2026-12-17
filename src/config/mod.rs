@@ -535,6 +535,53 @@ pub struct GraphServiceConfig {
     /// 单次查询返回的最大条数（0 表示不限制）
     #[serde(default = "default_graph_max_page_size")]
     pub max_page_size: usize,
+    /// 多图配置：图名 → 图存储（为空则只用上面的顶层配置作为 default 图）
+    #[serde(default)]
+    pub graphs: std::collections::HashMap<String, GraphEntryConfig>,
+    /// 多图模式下的默认图名（为空则优先 default，其次第一个图）
+    #[serde(default)]
+    pub default_graph: Option<String>,
+}
+
+/// 多图配置中的单张图
+#[derive(Debug, Deserialize, Clone)]
+pub struct GraphEntryConfig {
+    /// kv_rocksdb 数据目录
+    #[serde(default = "default_graph_db_path")]
+    pub db_path: String,
+    /// 引擎 schema 名称
+    #[serde(default = "default_graph_schema_name")]
+    pub schema_name: String,
+    /// 图数据所在 table（RocksDB column family）
+    #[serde(default = "default_graph_table_name")]
+    pub table_name: String,
+    /// 单次查询返回的最大条数（0 表示不限制）
+    #[serde(default = "default_graph_max_page_size")]
+    pub max_page_size: usize,
+}
+
+impl GraphServiceConfig {
+    /// 顶层单图配置转服务配置
+    pub fn to_service_config(&self) -> laoflchdb_graph_service::GraphServiceConfig {
+        laoflchdb_graph_service::GraphServiceConfig {
+            db_path: self.db_path.clone(),
+            schema_name: self.schema_name.clone(),
+            table_name: self.table_name.clone(),
+            max_page_size: self.max_page_size,
+        }
+    }
+}
+
+impl GraphEntryConfig {
+    /// 转成服务层配置
+    pub fn to_service_config(&self) -> laoflchdb_graph_service::GraphServiceConfig {
+        laoflchdb_graph_service::GraphServiceConfig {
+            db_path: self.db_path.clone(),
+            schema_name: self.schema_name.clone(),
+            table_name: self.table_name.clone(),
+            max_page_size: self.max_page_size,
+        }
+    }
 }
 
 fn default_graph_db_path() -> String {

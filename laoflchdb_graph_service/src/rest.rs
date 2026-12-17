@@ -20,6 +20,9 @@ pub struct GraphQLHttpRequest {
     pub variables: Option<serde_json::Value>,
     #[serde(default, alias = "operationName")]
     pub operation_name: Option<String>,
+    /// 目标图名（多图部署时选择；为空用默认图）
+    #[serde(default)]
+    pub graph: Option<String>,
 }
 
 /// 创建 REST Router：`POST /graphql`。
@@ -35,7 +38,7 @@ async fn graphql_handler(
     Json(body): Json<GraphQLHttpRequest>,
 ) -> Json<serde_json::Value> {
     let outcome = service
-        .execute_graphql(&body.query, body.variables, body.operation_name)
+        .execute_graphql(body.graph.as_deref(), &body.query, body.variables, body.operation_name)
         .await;
 
     let mut response = serde_json::Map::new();

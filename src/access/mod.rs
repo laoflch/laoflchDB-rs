@@ -894,12 +894,28 @@ impl LaoflchDb for GrpcService {
 
     async fn get_version(&self, request: Request<GetVersionRequest>) -> Result<Response<GetVersionResponse>, Status> {
         let _req = request.into_inner();
-        
+
+        // 编译期 feature / 构建变体信息（cpu 或 cuda）
+        let (features, variant, note) = crate::build_info::summary();
+        let features_text = if features.is_empty() {
+            "none".to_string()
+        } else {
+            features.join(",")
+        };
+
         Ok(Response::new(GetVersionResponse {
             success: true,
             version: env!("CARGO_PKG_VERSION").to_string(),
-            build_info: format!("Rust {}", rustc_version_runtime::version()),
+            build_info: format!(
+                "Rust {} | variant: {} | features: {}",
+                rustc_version_runtime::version(),
+                variant,
+                features_text
+            ),
             message: String::new(),
+            features: features.into_iter().map(|f| f.to_string()).collect(),
+            build_variant: variant.to_string(),
+            feature_note: note.to_string(),
         }))
     }
 
