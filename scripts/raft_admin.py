@@ -520,7 +520,7 @@ def cmd_status_all():
 
 
 def cmd_add_group(group_id, name=None, members=None, bootstrap=None):
-    """新增组：委托 deploy_raft_cluster.sh（登记 extra_groups.conf + 重生成配置 + 重启成员容器）。
+    """新增组：委托 deploy_raft_cluster.sh（登记 extra_groups.yaml + 重生成配置 + 重启成员容器）。
 
     服务端组列表在启动时从配置加载，没有热加载接口，因此新增组必须重启成员容器。
     """
@@ -577,7 +577,7 @@ def main():
     p = sub.add_parser("scan", help="扫描 KV（可 --table 过滤显示；落盘键由客户端编码）")
     p.add_argument("--table", default=None, help="按 table 过滤显示（可选）")
     p = sub.add_parser("add-group",
-                       help="新增 Raft 组（登记到 extra_groups.conf，重新生成成员配置并重启成员容器）")
+                       help="新增 Raft 组（登记到 extra_groups.yaml，重新生成成员配置并重启成员容器）")
     p.add_argument("group_id", help="组 ID，如 orders（仅允许字母/数字/下划线/连字符）")
     p.add_argument("--name", default=None, help="组名称（默认同组 ID）")
     p.add_argument("--members", default=None, help="成员节点号，逗号分隔，如 2,1,5（默认随机取 GROUP_SIZE 个）")

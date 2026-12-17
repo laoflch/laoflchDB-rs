@@ -38,11 +38,10 @@ for i in range(1, 4):
     p.write_text(text, encoding="utf-8")
 
 # 3. Raft 额外组定义：组 id / 名称改为 node_registry
-p = root / "deploy_raft" / "extra_groups.conf"
-text = p.read_text(encoding="utf-8").replace(
-    "raw_registry:raw_registry:", "node_registry:node_registry:"
-)
-p.write_text(text, encoding="utf-8")
+p = root / "deploy_raft" / "extra_groups.yaml"
+if p.exists():
+    text = p.read_text(encoding="utf-8").replace("raw_registry", "node_registry")
+    p.write_text(text, encoding="utf-8")
 
 # 4. 示例配置注释同步
 p = root / "config" / "prod.yaml"

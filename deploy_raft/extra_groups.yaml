@@ -1,0 +1,15 @@
+# Raft 额外组（滑动窗口之外的组）配置，由 deploy_raft_cluster.sh 读写。
+# 字段：id=组ID，name=组名称，members=成员节点号，bootstrap=自举节点号（须为成员之一）
+groups:
+  - id: group-laoflchMD-etc
+    name: laoflchMD-etc
+    members: [2, 1, 5]
+    bootstrap: 2
+  - id: objmeta
+    name: objmeta
+    members: [1, 2, 3, 4, 5]
+    bootstrap: 1
+  - id: node_registry
+    name: node_registry
+    members: [1, 2, 3, 4, 5]
+    bootstrap: 2

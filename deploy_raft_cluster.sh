@@ -44,16 +44,11 @@ DATA_ROOT="/workspace/raft_data"            # Raft 数据宿主目录，每节�
 CONTAINER_PORT=29999                   # 容器内 Raft gRPC 端口
 CONTAINER_REST_PORT=18080              # 容器内 REST 端口（与参考配置 access_protocols rest 项一致）
 ADMIN_PY="$SCRIPT_DIR/scripts/raft_admin.py"
-# 额外组（滑动窗口之外的组）：持久化在 $CONFIG_DIR/extra_groups.conf，每行一个
-#   <group_id>:<name>:<members逗号分隔>:<bootstrap节点号>
-# 优先级：环境变量 EXTRA_GROUPS > 配置文件 > 内置默认
-EXTRA_GROUPS_FILE="$CONFIG_DIR/extra_groups.conf"
+# 额外组（滑动窗口之外的组）：持久化在 $CONFIG_DIR/extra_groups.yaml（YAML 列表，字段 id/name/members/bootstrap）
+# 优先级：环境变量 EXTRA_GROUPS（"id:name:成员:自举" 分号串） > 配置文件 > 内置默认
+EXTRA_GROUPS_FILE="$CONFIG_DIR/extra_groups.yaml"
+EXTRA_GROUPS_HELPER="$SCRIPT_DIR/scripts/extra_groups.py"
 EXTRA_GROUPS_DEFAULT="group-laoflchMD-etc:laoflchMD-etc:2,1,5:2"
-if [ -f "$EXTRA_GROUPS_FILE" ]; then
-    EXTRA_GROUPS="${EXTRA_GROUPS:-$(grep -v '^\s*$' "$EXTRA_GROUPS_FILE" | paste -sd';' -)}"
-else
-    EXTRA_GROUPS="${EXTRA_GROUPS-$EXTRA_GROUPS_DEFAULT}"
-fi
 
 # 依赖检查
 if ! command -v docker >/dev/null 2>&1; then
@@ -63,6 +58,12 @@ fi
 if ! command -v python3 >/dev/null 2>&1; then
     echo "错误：未找到 python3" >&2
     exit 1
+fi
+
+if [ -f "$EXTRA_GROUPS_FILE" ]; then
+    EXTRA_GROUPS="${EXTRA_GROUPS:-$(python3 "$EXTRA_GROUPS_HELPER" specs "$EXTRA_GROUPS_FILE")}"
+else
+    EXTRA_GROUPS="${EXTRA_GROUPS-$EXTRA_GROUPS_DEFAULT}"
 fi
 
 node_name() { printf "%s-%d" "$CONTAINER_PREFIX" "$1"; }
@@ -394,7 +395,7 @@ down() {
     echo "完成"
 }
 
-# 新增一个额外组：登记到 extra_groups.conf -> 重新生成成员节点配置 -> 重启成员容器 -> 等待就绪
+# 新增一个额外组：登记到 extra_groups.yaml -> 重新生成成员节点配置 -> 重启成员容器 -> 等待就绪
 # 用法：./deploy_raft_cluster.sh add-group <group_id> [--name 名称] [--members 2,1,5] [--bootstrap 2]
 add_group() {
     local id="" name="" members="" bs=""
@@ -467,10 +468,10 @@ add_group() {
         local s
         IFS=';' read -ra existing <<< "$EXTRA_GROUPS"
         for s in "${existing[@]}"; do
-            [ -n "$s" ] && echo "$s" >> "$EXTRA_GROUPS_FILE"
+            [ -n "$s" ] && python3 "$EXTRA_GROUPS_HELPER" add "$EXTRA_GROUPS_FILE" "$s"
         done
     fi
-    echo "$spec" >> "$EXTRA_GROUPS_FILE"
+    python3 "$EXTRA_GROUPS_HELPER" add "$EXTRA_GROUPS_FILE" "$spec"
     EXTRA_GROUPS="${EXTRA_GROUPS:+$EXTRA_GROUPS;}$spec"
     echo "已登记新组：$id（名称 $name，成员 $members，自举 node-$bs）"
 
@@ -498,7 +499,7 @@ add_group() {
     python3 "$ADMIN_PY" --addr "127.0.0.1:$(host_port "$bs")" --group "$id" status || true
 }
 
-# 删除一个额外组：从 extra_groups.conf 移除 -> 重生成配置 -> 重启原成员容器
+# 删除一个额外组：从 extra_groups.yaml 移除 -> 重生成配置 -> 重启原成员容器
 # 用法：./deploy_raft_cluster.sh remove-group <group_id> [--purge]
 #   --purge 同时清理该组的持久化数据（group-{id} 目录与业务库 CF），需短暂停止成员容器
 remove_group() {
@@ -537,16 +538,13 @@ remove_group() {
         fi
     done
     if [ "$found" -ne 1 ]; then
-        echo "错误：额外组 $id 不存在（当前额外组：$(grep -v '^\s*$' "$EXTRA_GROUPS_FILE" 2>/dev/null | cut -d: -f1 | paste -sd' ' -)）" >&2
+        echo "错误：额外组 $id 不存在（当前额外组：$(python3 "$EXTRA_GROUPS_HELPER" ids "$EXTRA_GROUPS_FILE" 2>/dev/null)）" >&2
         exit 1
     fi
 
     # 从持久化文件与内存列表移除
     if [ -f "$EXTRA_GROUPS_FILE" ]; then
-        local tmp
-        tmp="$(mktemp)"
-        grep -v "^${id}:" "$EXTRA_GROUPS_FILE" > "$tmp" || true
-        mv "$tmp" "$EXTRA_GROUPS_FILE"
+        python3 "$EXTRA_GROUPS_HELPER" remove "$EXTRA_GROUPS_FILE" "$id"
     fi
     local remain="" s
     IFS=';' read -ra specs <<< "$EXTRA_GROUPS"
