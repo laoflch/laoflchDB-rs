@@ -10,8 +10,8 @@
 #
 # 共享与发现：
 #   - 对象 / 桶 / multipart 元数据：access 节点写入外部 Raft 的 objmeta 组
-#   - data 节点注册：raw_store 周期写入外部 Raft 的 raw_registry 组
-#   - access 节点用「静态种子 + raw_registry」发现全部 data 节点，可访问所有 data 节点
+#   - data 节点注册：raw_store 周期写入外部 Raft 的 node_registry 组
+#   - access 节点用「静态种子 + node_registry」发现全部 data 节点，可访问所有 data 节点
 #
 # 用法：
 #   ./deploy_distributed_cluster.sh up            启动 5 data + 3 access（data 先就绪）
@@ -30,7 +30,7 @@
 #
 # 前置条件：
 #   1. 已手动 cargo build --release（镜像内不编译）
-#   2. Raft 集群已运行，且存在 objmeta / raw_registry 两个组
+#   2. Raft 集群已运行，且存在 objmeta / node_registry 两个组
 # =============================================================================
 
 set -euo pipefail
@@ -183,7 +183,7 @@ warn_raft() {
     done
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "警告：以下 Raft 容器未运行：${missing[*]}" >&2
-        echo "      元数据与注册依赖 objmeta / raw_registry 组，请先 ./deploy_raft_cluster.sh up" >&2
+        echo "      元数据与注册依赖 objmeta / node_registry 组，请先 ./deploy_raft_cluster.sh up" >&2
     fi
 }
 
