@@ -62,4 +62,11 @@ raw_store:
 
 # 数据节点不提供 S3 接入（distributed_object_store 段整体省略）
 
-access_protocols: []
+# 不启用主程序自带协议入口（与 raft 节点写法一致）：access_protocols 留空会触发旧默认逻辑
+# 在 127.0.0.1:50051 启动主 gRPC 服务，这里显式给出一条禁用的 grpc 项来关闭
+access_protocols:
+  - protocol: grpc
+    enabled: false
+    addr: 127.0.0.1:19777
+    service_id: grpc_disabled
+
