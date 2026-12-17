@@ -38,15 +38,12 @@ COPY target/release/laoflchdb /app/laoflchdb
 COPY config/prod_access_node*.yaml /app/config/
 COPY config/prod_data_node*.yaml /app/config/
 
-# CUDA 运行库不打包进镜像，由宿主机挂载（与 raft 镜像一致）：
-#   -v /usr/local/cuda:/usr/local/cuda:ro
-#   -v /usr/lib/x86_64-linux-gnu/libcuda.so.1:/usr/lib/x86_64-linux-gnu/libcuda.so.1:ro
+# 二进制以纯 CPU 方式编译（不带 cuda feature，不链接 CUDA 库），无需挂载 CUDA 运行库/驱动库。
 
-# access 节点 S3 网关 / data 节点 raw_store
-EXPOSE 19001 29998
+# access 节点 S3 网关 / data 节点 raw_store / data 节点健康检测 HTTP
+EXPOSE 19001 29998 29980
 
 ENV RUST_LOG=info
-ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64
 
 # 默认以 access 节点 1 配置启动；data 节点运行时用 -c 覆盖
 CMD ["/app/laoflchdb", "-c", "/app/config/prod_access_node1.yaml", "start"]

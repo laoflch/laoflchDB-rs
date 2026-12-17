@@ -12,6 +12,17 @@ use tokio::signal;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     env_logger::init();
+    // 尽早记录版本与进程启动时间，供各节点健康检测端点返回
+    laoflchdb_health::init(laoflchdb_health::BuildMeta {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build_variant: laoflchDB_rust::build_info::build_variant().to_string(),
+        features: laoflchDB_rust::build_info::cargo_features()
+            .iter()
+            .map(|f| f.to_string())
+            .collect(),
+        feature_note: laoflchDB_rust::build_info::feature_note().to_string(),
+        rust_version: format!("{}", rustc_version_runtime::version()),
+    });
     
     let cli = Cli::parse();
     let config = if let Some(ref config_path) = cli.config {

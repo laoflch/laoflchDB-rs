@@ -48,10 +48,16 @@ pub struct RawStoreConfig {
     /// 可选的 Raft 注册配置
     #[serde(default)]
     pub raft_registry: Option<RaftRegistryConfig>,
+    /// 健康检测 HTTP 监听地址（默认 0.0.0.0:29980；留空或 off/disabled 可关闭）
+    #[serde(default = "default_health_address")]
+    pub health_address: String,
 }
 
 fn default_address() -> String {
     "0.0.0.0:29998".to_string()
+}
+fn default_health_address() -> String {
+    "0.0.0.0:29980".to_string()
 }
 fn default_data_path() -> String {
     "./laoflch_raw_store".to_string()
@@ -88,6 +94,7 @@ pub struct RawStoreServiceImpl {
     node_id: u64,
     address: String,
     advertise_addr: String,
+    health_address: String,
 }
 
 impl RawStoreServiceImpl {
@@ -104,6 +111,7 @@ impl RawStoreServiceImpl {
             node_id: config.node_id,
             address: config.address.clone(),
             advertise_addr: config.advertise_addr.clone(),
+            health_address: config.health_address.clone(),
         }))
     }
 
@@ -113,7 +121,13 @@ impl RawStoreServiceImpl {
             node_id,
             address,
             advertise_addr,
+            health_address: default_health_address(),
         }
+    }
+
+    /// 健康检测 HTTP 监听地址；空串 / off / disabled / none 表示不启动
+    pub fn health_address(&self) -> &str {
+        &self.health_address
     }
 
     pub fn address(&self) -> &str {
@@ -217,6 +231,20 @@ impl RawStoreService for RawStoreServiceImpl {
     }
 }
 
+/// raw_store 健康检测 HTTP 地址是否被显式关闭
+pub fn is_health_disabled(addr: &str) -> bool {
+    let a = addr.trim().to_ascii_lowercase();
+    a.is_empty() || matches!(a.as_str(), "off" | "disabled" | "none")
+}
+
+/// 启动 raw_store 独立健康检测 HTTP 端点（版本 / 启动时间 / 运行时长 / 服务与端口）
+async fn start_health_http(addr: String) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    log::info!("raw_store 健康检测端点启动: http://{}/health", addr);
+    axum::serve(listener, laoflchdb_health::health_router()).await?;
+    Ok(())
+}
+
 /// 启动 raw_store gRPC 服务
 pub async fn start_raw_store_service(
     service: Arc<RawStoreServiceImpl>,
@@ -228,6 +256,17 @@ pub async fn start_raw_store_service(
         service.node_id(),
         service.advertise_addr()
     );
+
+    // 健康检测 HTTP 端点：独立端口（默认 29980），与 gRPC 数据面并行
+    if !is_health_disabled(service.health_address()) {
+        let health_addr = service.health_address().to_string();
+        tokio::spawn(async move {
+            if let Err(e) = start_health_http(health_addr.clone()).await {
+                log::error!("raw_store 健康检测端点错误 ({}): {}", health_addr, e);
+            }
+        });
+    }
+
     tonic::transport::Server::builder()
         .max_frame_size(16 * 1024 * 1024 - 1)
         .add_service(

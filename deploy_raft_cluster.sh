@@ -210,18 +210,36 @@ build_image() {
         echo "错误：未找到 target/release/ldb（RocksDB ldb 工具），请先执行: source local.env && cargo-xtask ldb" >&2
         exit 1
     fi
-    # 二进制链接了 CUDA 库，但 CUDA 运行库与驱动库都不拷贝进镜像（保持镜像小）：
-    # 容器启动时 bind mount 宿主 /usr/local/cuda 提供 libcublas/libcublasLt/libcurand/libcudart，
-    # 并挂载宿主 libcuda.so.1 驱动库
+    # RocksDB ldb 工具依赖的运行库（libsnappy/libgflags/librocksdb/...）：
+    # 优先从已有镜像中提取（与 ubuntu:24.04 glibc 2.39 完全匹配），
+    # 没有已有镜像时再从宿主机拷贝；本节点为纯 CPU 构建，无需 CUDA 运行库。
     local rl_dir="$CONFIG_DIR/.runtime_libs"
     mkdir -p "$rl_dir"
-    cp -L /usr/lib/x86_64-linux-gnu/libsnappy.so.1 "$rl_dir/libsnappy.so.1"
-    cp -L /usr/lib/x86_64-linux-gnu/libgflags.so.2.2 "$rl_dir/libgflags.so.2.2"
-    cp -L /usr/lib/x86_64-linux-gnu/libbz2.so.1.0 "$rl_dir/libbz2.so.1.0"
-    cp -L /usr/lib/x86_64-linux-gnu/liblz4.so.1 "$rl_dir/liblz4.so.1"
-    cp -L /usr/lib/x86_64-linux-gnu/libzstd.so.1 "$rl_dir/libzstd.so.1"
-    cp -L /usr/lib/x86_64-linux-gnu/libz.so.1 "$rl_dir/libz.so.1"
-    cp -L /usr/local/lib/libjemalloc.so.2 "$rl_dir/libjemalloc.so.2"
+    local tmp_cid=""
+    if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+        tmp_cid="$(docker create "$IMAGE")"
+    fi
+    copy_runtime_lib() {
+        local name="$1" c
+        if [ -n "$tmp_cid" ]; then
+            for c in "/usr/lib/x86_64-linux-gnu/$name" "/lib/x86_64-linux-gnu/$name"; do
+                if docker cp "$tmp_cid:$c" "$rl_dir/$name" 2>/dev/null; then return 0; fi
+            done
+        fi
+        for c in "/usr/lib/x86_64-linux-gnu/$name" "/lib/x86_64-linux-gnu/$name" "/usr/local/lib/$name"; do
+            if [ -e "$c" ]; then cp -L "$c" "$rl_dir/$name"; return 0; fi
+        done
+        echo "警告：宿主机与已有镜像中均未找到运行库 $name，已跳过" >&2
+        return 0
+    }
+    copy_runtime_lib libsnappy.so.1
+    copy_runtime_lib libgflags.so.2.2
+    copy_runtime_lib libbz2.so.1.0
+    copy_runtime_lib liblz4.so.1
+    copy_runtime_lib libzstd.so.1
+    copy_runtime_lib libz.so.1
+    copy_runtime_lib libjemalloc.so.2
+    copy_runtime_lib librocksdb.so.8.9
 
     # ldb 工具在宿主机 strip 后拷入镜像（镜像内不再安装 binutils，避免构建期 apt 依赖）
     local ldb_dir="$CONFIG_DIR/.ldb"
@@ -234,7 +252,11 @@ build_image() {
         cp target/release/ldb "$ldb_dir/ldb"
     fi
 
-    docker build -t "$IMAGE" -f Dockerfile.raft.prod .
+    if ! docker build -t "$IMAGE" -f Dockerfile.raft.prod .; then
+        [ -n "$tmp_cid" ] && docker rm -f "$tmp_cid" >/dev/null 2>&1
+        exit 1
+    fi
+    [ -n "$tmp_cid" ] && docker rm -f "$tmp_cid" >/dev/null 2>&1
     rm -rf "$rl_dir" "$ldb_dir"
 }
 
@@ -290,7 +312,7 @@ start_containers() {
         docker rm -f "$name" >/dev/null 2>&1 || true
         mkdir -p "${DATA_ROOT}/raft-node-${i}"
         echo "  [node-$i] $name  (gRPC 宿主 $hp -> $CONTAINER_PORT, REST 宿主 $(host_rest_port "$i") -> $CONTAINER_REST_PORT)"
-        docker run -d --name "$name" \
+        docker run -d --name "$name" --hostname "$name" \
             --network "$NETWORK" \
             --restart unless-stopped \
             --security-opt seccomp=unconfined \
@@ -301,8 +323,6 @@ start_containers() {
             -p "$(host_rest_port "$i"):$CONTAINER_REST_PORT" \
             -v "${DATA_ROOT}/raft-node-${i}:/app/laoflch_raft_data" \
             -v "$CONFIG_DIR/$(node_name "$i")/prod_raft.yaml:/app/config/prod_raft.yaml" \
-            -v /usr/local/cuda:/usr/local/cuda:ro \
-            -v /usr/lib/x86_64-linux-gnu/libcuda.so.1:/usr/lib/x86_64-linux-gnu/libcuda.so.1:ro \
             "$IMAGE" >/dev/null
     done
 }
@@ -362,6 +382,13 @@ verify() {
     echo "==================== 访问入口 ===================="
     for ((i = 1; i <= NODE_COUNT; i++)); do
         echo "  node-$i: 127.0.0.1:$(host_port "$i")"
+    done
+    echo ""
+    echo "==================== 健康检测端点 ===================="
+    local hcode
+    for ((i = 1; i <= NODE_COUNT; i++)); do
+        hcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$(host_rest_port "$i")/health" 2>/dev/null || true)"
+        echo "  node-$i: http://127.0.0.1:$(host_rest_port "$i")/health  (HTTP ${hcode:-无响应})"
     done
     echo ""
     echo "管理接口示例（--group 指定 Raft 组）："

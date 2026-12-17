@@ -25,3 +25,4 @@ futures-util = "0.3"
 async-stream = "0.3"
 laoflchdb_raft_service = { path = "../laoflchdb_raft_service" }
 laoflchdb_raw_store_service = { path = "../laoflchdb_raw_store_service" }
+laoflchdb_health = { path = "../laoflchdb_health" }

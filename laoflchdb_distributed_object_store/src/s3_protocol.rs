@@ -9,6 +9,7 @@ use crate::error::S3Error;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request, Response, StatusCode, Uri};
+use axum::routing::get;
 use axum::Router;
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
@@ -38,7 +39,23 @@ pub fn create_s3_router(backend: Arc<dyn S3Backend>, config: S3Config) -> Router
         backend,
         config: Arc::new(config),
     };
-    Router::new().fallback(s3_dispatch).with_state(state)
+    // 健康检测端点（公开、无需鉴权）：/health、/healthz 以及不与 S3 桶名冲突的 /_health
+    // 注意：S3 路径为 path-style，/health 是合法桶名，若确有桶名恰为 "health" 请改用 /_health
+    Router::new()
+        .route(
+            "/health",
+            get(laoflchdb_health::health_handler).head(laoflchdb_health::health_handler),
+        )
+        .route(
+            "/healthz",
+            get(laoflchdb_health::health_handler).head(laoflchdb_health::health_handler),
+        )
+        .route(
+            "/_health",
+            get(laoflchdb_health::health_handler).head(laoflchdb_health::health_handler),
+        )
+        .fallback(s3_dispatch)
+        .with_state(state)
 }
 
 async fn s3_dispatch(State(state): State<S3State>, req: Request<Body>) -> Response<Body> {

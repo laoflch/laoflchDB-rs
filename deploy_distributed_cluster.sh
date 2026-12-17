@@ -24,7 +24,7 @@
 #
 # 可配置环境变量：
 #   DATA_NODE_COUNT(默认5) ACCESS_NODE_COUNT(默认3)
-#   ACCESS_S3_BASE_PORT(默认19001) DATA_RAW_BASE_PORT(默认29981)
+#   ACCESS_S3_BASE_PORT(默认19001) DATA_RAW_BASE_PORT(默认29981) DATA_HEALTH_BASE_PORT(默认29991)
 #   IMAGE(默认 laoflchdb-distributed:latest) NETWORK(默认 laoflchdb-net)
 #   CONFIG_SRC_DIR(默认 config) DATA_ROOT(默认 /workspace/distributed_data)
 #
@@ -44,6 +44,7 @@ DATA_NODE_COUNT="${DATA_NODE_COUNT:-5}"
 ACCESS_NODE_COUNT="${ACCESS_NODE_COUNT:-3}"
 ACCESS_S3_BASE_PORT="${ACCESS_S3_BASE_PORT:-19001}"   # access-1 宿主 S3 端口，后续依次 +1
 DATA_RAW_BASE_PORT="${DATA_RAW_BASE_PORT:-29981}"     # data-1 宿主 raw_store 端口，后续依次 +1
+DATA_HEALTH_BASE_PORT="${DATA_HEALTH_BASE_PORT:-29991}" # data-1 宿主健康检测端口，后续依次 +1
 CONFIG_SRC_DIR="${CONFIG_SRC_DIR:-$SCRIPT_DIR/config}"
 DATA_ROOT="${DATA_ROOT:-/workspace/distributed_data}"
 RAFT_NODE_COUNT="${RAFT_NODE_COUNT:-5}"
@@ -51,6 +52,7 @@ RAFT_NODE_COUNT="${RAFT_NODE_COUNT:-5}"
 DATA_PREFIX="raw-store"
 ACCESS_PREFIX="s3-access"
 DATA_CONTAINER_PORT=29998
+DATA_HEALTH_CONTAINER_PORT=29980
 ACCESS_CONTAINER_PORT=19001
 DOCKERFILE="Dockerfile.distributed.prod"
 
@@ -67,6 +69,7 @@ data_name() { printf "%s-%d" "$DATA_PREFIX" "$1"; }
 access_name() { printf "%s-%d" "$ACCESS_PREFIX" "$1"; }
 host_s3_port() { printf "%d" $((ACCESS_S3_BASE_PORT + $1 - 1)); }
 host_raw_port() { printf "%d" $((DATA_RAW_BASE_PORT + $1 - 1)); }
+host_data_health_port() { printf "%d" $((DATA_HEALTH_BASE_PORT + $1 - 1)); }
 
 data_config() { printf "%s/prod_data_node%d.yaml" "$CONFIG_SRC_DIR" "$1"; }
 access_config() { printf "%s/prod_access_node%d.yaml" "$CONFIG_SRC_DIR" "$1"; }
@@ -160,6 +163,11 @@ check_ports() {
             echo "错误：宿主端口 $hp 已被占用（$(data_name "$i")）" >&2
             busy=1
         fi
+        hp="$(host_data_health_port "$i")"
+        if (echo > "/dev/tcp/127.0.0.1/$hp") 2>/dev/null; then
+            echo "错误：宿主端口 $hp 已被占用（$(data_name "$i") 健康检测）" >&2
+            busy=1
+        fi
     done
     for ((i = 1; i <= ACCESS_NODE_COUNT; i++)); do
         hp="$(host_s3_port "$i")"
@@ -169,7 +177,7 @@ check_ports() {
         fi
     done
     if [ "$busy" -ne 0 ]; then
-        echo "请先释放端口，或用 DATA_RAW_BASE_PORT / ACCESS_S3_BASE_PORT 指定其它端口段" >&2
+        echo "请先释放端口，或用 DATA_RAW_BASE_PORT / DATA_HEALTH_BASE_PORT / ACCESS_S3_BASE_PORT 指定其它端口段" >&2
         exit 1
     fi
 }
@@ -189,20 +197,20 @@ warn_raft() {
 
 start_data_nodes() {
     echo "启动 ${DATA_NODE_COUNT} 个 data 节点（raw_store）..."
-    local i name cfg hp
+    local i name cfg hp hhealth
     for ((i = 1; i <= DATA_NODE_COUNT; i++)); do
         name="$(data_name "$i")"
         cfg="$(data_config "$i")"
         hp="$(host_raw_port "$i")"
+        hhealth="$(host_data_health_port "$i")"
         mkdir -p "$DATA_ROOT/$name"
-        echo "  [data-$i] $name  (raw_store 宿主 $hp -> $DATA_CONTAINER_PORT)"
-        docker run -d --name "$name" \
+        echo "  [data-$i] $name  (raw_store 宿主 $hp -> $DATA_CONTAINER_PORT, 健康检测 宿主 $hhealth -> $DATA_HEALTH_CONTAINER_PORT)"
+        docker run -d --name "$name" --hostname "$name" \
             --network "$NETWORK" \
             --security-opt seccomp=unconfined \
             -p "$hp:$DATA_CONTAINER_PORT" \
+            -p "$hhealth:$DATA_HEALTH_CONTAINER_PORT" \
             -v "$DATA_ROOT/$name:/app/raw_store" \
-            -v /usr/local/cuda:/usr/local/cuda:ro \
-            -v /usr/lib/x86_64-linux-gnu/libcuda.so.1:/usr/lib/x86_64-linux-gnu/libcuda.so.1:ro \
             -v "$cfg:/app/config/active.yaml:ro" \
             "$IMAGE" /app/laoflchdb -c /app/config/active.yaml start >/dev/null
     done
@@ -216,12 +224,10 @@ start_access_nodes() {
         cfg="$(access_config "$i")"
         hp="$(host_s3_port "$i")"
         echo "  [access-$i] $name  (S3 宿主 $hp -> $ACCESS_CONTAINER_PORT)"
-        docker run -d --name "$name" \
+        docker run -d --name "$name" --hostname "$name" \
             --network "$NETWORK" \
             --security-opt seccomp=unconfined \
             -p "$hp:$ACCESS_CONTAINER_PORT" \
-            -v /usr/local/cuda:/usr/local/cuda:ro \
-            -v /usr/lib/x86_64-linux-gnu/libcuda.so.1:/usr/lib/x86_64-linux-gnu/libcuda.so.1:ro \
             -v "$cfg:/app/config/active.yaml:ro" \
             "$IMAGE" /app/laoflchdb -c /app/config/active.yaml start >/dev/null
     done
@@ -279,6 +285,19 @@ verify() {
         hp="$(host_s3_port "$i")"
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$hp/" 2>/dev/null || true)"
         echo "  $(access_name "$i"): http://127.0.0.1:$hp  (匿名访问 HTTP ${code:-无响应}，403 属正常)"
+    done
+    echo ""
+    echo "==================== 健康检测端点 ===================="
+    for ((i = 1; i <= ACCESS_NODE_COUNT; i++)); do
+        hp="$(host_s3_port "$i")"
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$hp/health" 2>/dev/null || true)"
+        echo "  $(access_name "$i"): http://127.0.0.1:$hp/health  (HTTP ${code:-无响应})"
+    done
+    for ((i = 1; i <= DATA_NODE_COUNT; i++)); do
+        local hhealth
+        hhealth="$(host_data_health_port "$i")"
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$hhealth/health" 2>/dev/null || true)"
+        echo "  $(data_name "$i"): http://127.0.0.1:$hhealth/health  (HTTP ${code:-无响应})"
     done
     echo ""
     echo "==================== data 节点（raw_store 内部地址） ===================="
@@ -408,7 +427,7 @@ usage() {
     echo "  build             仅构建镜像"
     echo ""
     echo "环境变量: DATA_NODE_COUNT(默认5) ACCESS_NODE_COUNT(默认3)"
-    echo "          ACCESS_S3_BASE_PORT(默认19001) DATA_RAW_BASE_PORT(默认29981)"
+    echo "          ACCESS_S3_BASE_PORT(默认19001) DATA_RAW_BASE_PORT(默认29981) DATA_HEALTH_BASE_PORT(默认29991)"
     echo "          IMAGE(默认laoflchdb-distributed:latest) NETWORK(默认laoflchdb-net)"
     echo "          CONFIG_SRC_DIR(默认config) DATA_ROOT(默认/workspace/distributed_data)"
 }

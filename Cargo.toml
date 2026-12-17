@@ -34,6 +34,7 @@ members = [
     "laoflchdb_raft_service",
     "laoflchdb_graph_service",
     "laoflchdb_graph_service_proto",
+    "laoflchdb_health",
 ]
 
 [dependencies]
@@ -54,6 +55,7 @@ laoflchdb_raft_service = { path = "./laoflchdb_raft_service" }
 laoflchdb_graph_service = { path = "./laoflchdb_graph_service" }
 laoflchdb_raw_store_service = { path = "./laoflchdb_raw_store_service" }
 laoflchdb_distributed_object_store = { path = "./laoflchdb_distributed_object_store" }
+laoflchdb_health = { path = "./laoflchdb_health" }
 rocksdb = { version = "0.50", package = "rust-rocksdb",features=["zstd-static-linking-only"]}
 prost = "0.12"
 protobuf = "3.7"

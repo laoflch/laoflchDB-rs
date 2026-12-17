@@ -44,16 +44,13 @@ COPY config/prod_raft.yaml /app/config/prod_raft.yaml
 # 由 deploy_raft_cluster.sh 在构建前准备到 deploy_raft/.runtime_libs）
 COPY deploy_raft/.runtime_libs/ /usr/lib/x86_64-linux-gnu/
 
-# CUDA 运行库与驱动库不打包进镜像，全部由宿主机目录挂载提供（见 deploy_raft_cluster.sh）：
-#   -v /usr/local/cuda:/usr/local/cuda:ro
-#   -v /usr/lib/x86_64-linux-gnu/libcuda.so.1:/usr/lib/x86_64-linux-gnu/libcuda.so.1:ro
+# 二进制以纯 CPU 方式编译（不带 cuda feature，不链接 CUDA 库），无需挂载 CUDA 运行库/驱动库。
 
 # Expose raft gRPC port
 EXPOSE 29999
 
 # Environment variables
 ENV RUST_LOG=info
-ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64
 
 # Start command with raft-only config
 CMD ["/app/laoflchdb", "-c", "/app/config/prod_raft.yaml", "start"]

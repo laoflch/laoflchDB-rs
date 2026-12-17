@@ -650,8 +650,9 @@ async fn logout_handler(
 }
 
 // 处理函数
-async fn health_handler() -> Json<ApiResponse<&'static str>> {
-    Json(ApiResponse::success("OK"))
+/// 健康检测：返回 laoflchdb 版本、启动时间、运行时长、节点角色与已启动服务/端口
+async fn health_handler() -> Json<serde_json::Value> {
+    Json(laoflchdb_health::envelope())
 }
 
 /// 版本信息（含构建变体与 feature 说明）

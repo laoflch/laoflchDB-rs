@@ -48,6 +48,8 @@ raw_store:
   data_path: /app/raw_store
   fsync: true
   shard_depth: 2
+  # 健康检测 HTTP 监听地址（独立端口，返回版本/启动时间/运行时长/服务与端口；留空或 off 可关闭）
+  health_address: "0.0.0.0:29980"
   raft_registry:
     endpoints:
       - "raft-node-1:29999"

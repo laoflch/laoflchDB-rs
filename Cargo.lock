@@ -3923,6 +3923,7 @@ dependencies = [
  "laoflchdb_engines",
  "laoflchdb_face_service",
  "laoflchdb_graph_service",
+ "laoflchdb_health",
  "laoflchdb_image_service",
  "laoflchdb_index_tantivy_engine",
  "laoflchdb_kv_rocksdb_engine",
@@ -3978,6 +3979,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac",
+ "laoflchdb_health",
  "laoflchdb_raft_service",
  "laoflchdb_raw_store_service",
  "log",
@@ -4096,6 +4098,16 @@ dependencies = [
  "prost",
  "tonic",
  "tonic-build",
+]
+
+[[package]]
+name = "laoflchdb_health"
+version = "0.1.0"
+dependencies = [
+ "axum 0.7.9",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -4246,6 +4258,8 @@ name = "laoflchdb_raw_store_service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum 0.7.9",
+ "laoflchdb_health",
  "laoflchdb_raft_service",
  "laoflchdb_raw_storage_engine",
  "log",

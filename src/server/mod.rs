@@ -58,6 +58,9 @@ impl LaoflchDBServer {
     pub async fn start(&mut self, config: &DatabaseConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.init().await?;
 
+        // 健康检测：登记节点角色与已启动服务（版本信息在 main 入口已初始化）
+        register_health_node(config);
+
         // 创建向量化服务实例（从配置的模型目录自动加载模型）
         let auto_load_models = config.vector_service.as_ref().map(|vc| {
             if vc.auto_load {
@@ -667,6 +670,209 @@ impl LaoflchDBServer {
         }
         Ok(())
     }
+}
+
+
+/// 健康检测：根据配置登记本节点角色、节点编号、已启动服务（类型/协议/监听地址与端口）
+/// 与健康检测访问地址。任意节点的健康端点都会返回这份信息。
+fn register_health_node(config: &DatabaseConfig) {
+    use laoflchdb_health::ServiceEndpoint;
+    use serde_json::json;
+
+    let raw_enabled = config.raw_store.as_ref().map(|c| c.enabled).unwrap_or(false);
+    let dos_enabled = config
+        .distributed_object_store
+        .as_ref()
+        .map(|c| c.enabled)
+        .unwrap_or(false);
+    let raft_enabled = config
+        .raft_service
+        .as_ref()
+        .map(|c| c.enabled)
+        .unwrap_or(false);
+
+    let mut health_endpoints: Vec<String> = Vec::new();
+
+    // 节点角色、node_id 与角色相关补充信息
+    let (role, node_id, details) = if raw_enabled && !dos_enabled && !raft_enabled {
+        let c = config.raw_store.as_ref().unwrap();
+        let details = json!({
+            "db_path": config.db_path,
+            "data_path": c.data_path,
+            "advertise_addr": c.advertise_addr,
+            "fsync": c.fsync,
+            "shard_depth": c.shard_depth,
+            "registry_group": c.raft_registry.as_ref().map(|r| r.group_id.clone()),
+            "raft_endpoints": c.raft_registry.as_ref().map(|r| r.endpoints.clone()),
+        });
+        let node_id = if c.node_id > 0 { Some(c.node_id.to_string()) } else { None };
+        ("raw_store", node_id, details)
+    } else if dos_enabled && !raw_enabled && !raft_enabled {
+        let c = config.distributed_object_store.as_ref().unwrap();
+        let details = json!({
+            "listen_addr": c.listen_addr,
+            "advertise_addr": c.advertise_addr,
+            "s3_region": c.s3_region,
+            "chunk_size_bytes": c.chunk_size_bytes,
+            "replication_factor": c.replication_factor,
+            "write_quorum": c.effective_write_quorum(),
+            "raw_store_seeds": c.raw_store_seeds,
+            "meta_group": c.raft_meta.group_id,
+            "registry_group": c.raft_meta.registry_group_id,
+            "raft_endpoints": c.raft_meta.endpoints,
+        });
+        let node_id = if c.node_id > 0 { Some(c.node_id.to_string()) } else { None };
+        ("s3_access", node_id, details)
+    } else if raft_enabled && !raw_enabled && !dos_enabled {
+        let c = config.raft_service.as_ref().unwrap();
+        let groups: Vec<serde_json::Value> = c
+            .groups
+            .iter()
+            .map(|g| {
+                json!({
+                    "group_id": g.group_id,
+                    "name": g.name,
+                    "node_id": g.node_id,
+                    "self_addr": g.self_addr,
+                    "bootstrap": g.bootstrap,
+                    "peers": g.peers.len(),
+                })
+            })
+            .collect();
+        let node_id = c.groups.first().map(|g| g.node_id.to_string());
+        let details = json!({
+            "db_path": config.db_path,
+            "data_path": c.data_path,
+            "address": c.address,
+            "storage_type": c.storage.as_ref().map(|s| s.storage_type.clone()),
+            "dual_write": c.dual_write.as_ref().map(|d| d.enabled),
+            "groups": groups,
+        });
+        ("raft", node_id, details)
+    } else if raw_enabled || dos_enabled || raft_enabled {
+        (
+            "mixed",
+            None,
+            json!({
+                "raw_store": raw_enabled,
+                "distributed_object_store": dos_enabled,
+                "raft_service": raft_enabled,
+            }),
+        )
+    } else {
+        let protocols: Vec<serde_json::Value> = config
+            .access_protocols
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| {
+                json!({
+                    "protocol": p.protocol,
+                    "addr": p.addr.clone().unwrap_or_else(|| config.addr.clone()),
+                    "service_id": p.service_id,
+                })
+            })
+            .collect();
+        let enabled_services: Vec<&str> = {
+            let mut v = Vec::new();
+            if config.vector_service.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("vector_service"); }
+            if config.embedding_index.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("embedding_index"); }
+            if config.object_store.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("object_store"); }
+            if config.image_service.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("image_service"); }
+            if config.face_service.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("face_service"); }
+            if config.text_summarize.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("text_summarize"); }
+            if config.reranker.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("reranker"); }
+            if config.graph_service.as_ref().map(|c| c.enabled).unwrap_or(false) { v.push("graph_service"); }
+            v
+        };
+        (
+            "standalone",
+            None,
+            json!({
+                "db_path": config.db_path,
+                "index_path": config.index_path,
+                "model_path": config.model_path,
+                "access_protocols": protocols,
+                "enabled_services": enabled_services,
+            }),
+        )
+    };
+    laoflchdb_health::set_node(role, node_id, Some(details));
+
+    // ── 各服务入口登记 ──
+    // raft gRPC（raft_service.address，节点间通信）
+    if raft_enabled {
+        let c = config.raft_service.as_ref().unwrap();
+        laoflchdb_health::add_service(
+            ServiceEndpoint::new("raft", "grpc", c.address.clone())
+                .with_role("raft-kv")
+                .with_detail(json!({ "groups": c.groups.len() })),
+        );
+    }
+    // raw_store gRPC 数据面 + 独立健康检测端口
+    if raw_enabled {
+        let c = config.raw_store.as_ref().unwrap();
+        laoflchdb_health::add_service(
+            ServiceEndpoint::new("raw_store", "grpc", c.address.clone())
+                .with_role("data")
+                .with_detail(json!({
+                    "node_id": c.node_id,
+                    "advertise_addr": c.advertise_addr,
+                })),
+        );
+        if !laoflchdb_raw_store_service::is_health_disabled(&c.health_address) {
+            laoflchdb_health::add_service(
+                ServiceEndpoint::new("health", "http", c.health_address.clone())
+                    .with_role("raw_store-health"),
+            );
+            health_endpoints.push(format!("http://{}/health", c.health_address));
+        }
+    }
+    // 分布式 S3 网关（自带 /health、/healthz、/_health）
+    if dos_enabled {
+        let c = config.distributed_object_store.as_ref().unwrap();
+        laoflchdb_health::add_service(
+            ServiceEndpoint::new("s3_access", "s3", c.listen_addr.clone())
+                .with_role("access")
+                .with_detail(json!({
+                    "node_id": c.node_id,
+                    "advertise_addr": c.advertise_addr,
+                })),
+        );
+        health_endpoints.push(format!("http://{}/health", c.listen_addr));
+        health_endpoints.push(format!("http://{}/_health", c.listen_addr));
+    }
+    // 主程序自带协议入口（grpc / rest / s3）
+    if config.access_protocols.is_empty() {
+        // 与 start() 行为一致：未配置 access_protocols 时默认在 config.addr 启动 gRPC
+        laoflchdb_health::add_service(
+            ServiceEndpoint::new("grpc", "grpc", config.addr.clone()).with_role("default"),
+        );
+    } else {
+        for p in config.access_protocols.iter().filter(|p| p.enabled) {
+            let addr = p.addr.clone().unwrap_or_else(|| config.addr.clone());
+            let svc_role = p.service_id.clone().unwrap_or_default();
+            match p.protocol.as_str() {
+                "grpc" => {
+                    laoflchdb_health::add_service(
+                        ServiceEndpoint::new("grpc", "grpc", addr).with_role(svc_role),
+                    );
+                }
+                "rest" | "http" => {
+                    laoflchdb_health::add_service(
+                        ServiceEndpoint::new("rest", "http", addr.clone()).with_role(svc_role),
+                    );
+                    health_endpoints.push(format!("http://{}/health", addr));
+                }
+                "s3" => {
+                    laoflchdb_health::add_service(
+                        ServiceEndpoint::new("s3", "s3", addr).with_role(svc_role),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+    laoflchdb_health::set_health_endpoints(health_endpoints);
 }
 
 async fn start_grpc_server(

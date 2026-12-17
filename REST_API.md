@@ -95,16 +95,52 @@ curl -X GET "http://localhost:8080/api/v1/get?schema=sys&table=user&key=1" \
 
 ### 3. 健康检查
 
-**端点**: `GET /health`
+**端点**: `GET /health`（无需认证）
 
-**响应示例**:
+返回 laoflchdb 版本、进程启动时间、运行时长、节点角色、已启动服务（类型/协议/监听地址与端口）及角色相关补充信息。
+
+**响应示例**（raft 节点）:
 ```json
 {
   "success": true,
   "message": "",
-  "data": "OK"
+  "data": {
+    "healthy": true,
+    "status": "UP",
+    "version": "0.1.16+717cb41",
+    "build_variant": "cpu",
+    "features": [],
+    "feature_note": "纯 CPU 构建：不链接任何 CUDA 库，无 GPU/驱动的机器可直接运行",
+    "rust_version": "1.95.0",
+    "node_role": "raft",
+    "node_id": "1",
+    "hostname": "raft-node-1",
+    "pid": 1,
+    "start_time": "2026-12-17T02:00:00Z",
+    "start_time_unix": 1765936800,
+    "current_time": "2026-12-17T07:30:00Z",
+    "current_time_unix": 1765956600,
+    "uptime_seconds": 19800.12,
+    "uptime": "5h 30m 0s",
+    "services": [
+      { "service": "raft", "protocol": "grpc", "listen": "0.0.0.0:29999", "port": 29999, "role": "raft-kv", "detail": { "groups": 6 } },
+      { "service": "rest", "protocol": "http", "listen": "0.0.0.0:18080", "port": 18080, "role": "rest_admin" }
+    ],
+    "health_endpoints": ["http://0.0.0.0:18080/health"],
+    "details": { "data_path": "/app/laoflch_raft_data", "groups": [ ... ] }
+  }
 }
 ```
+
+**各节点类型健康检测入口**:
+
+| 节点类型 | 端点 | 说明 |
+| --- | --- | --- |
+| raft 节点 | `http://<rest 端口>/health` | REST 端口（容器内 18080，宿主 18080-18084） |
+| raw_store 数据节点 | `http://<health_address>/health` | 独立 HTTP 端口，默认 `0.0.0.0:29980`（宿主 29991-29995）；`health_address` 置空或 `off` 可关闭 |
+| s3-access 接入节点 | `http://<S3 端口>/health`（别名 `/_health`、`/healthz`） | 与 S3 共端口（容器内 19001，宿主 19001-19003）；`/_health` 不与 S3 桶名冲突 |
+
+三个节点类型的响应结构一致（均为上面的 `{success, message, data}` 外壳，`data` 字段相同结构）。
 
 ### 4. 版本信息（含构建变体与 features）
 
