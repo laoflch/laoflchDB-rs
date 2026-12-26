@@ -206,6 +206,7 @@ start_data_nodes() {
         mkdir -p "$DATA_ROOT/$name"
         echo "  [data-$i] $name  (raw_store 宿主 $hp -> $DATA_CONTAINER_PORT, 健康检测 宿主 $hhealth -> $DATA_HEALTH_CONTAINER_PORT)"
         docker run -d --name "$name" --hostname "$name" \
+            --restart unless-stopped \
             --network "$NETWORK" \
             --security-opt seccomp=unconfined \
             -p "$hp:$DATA_CONTAINER_PORT" \
@@ -225,6 +226,7 @@ start_access_nodes() {
         hp="$(host_s3_port "$i")"
         echo "  [access-$i] $name  (S3 宿主 $hp -> $ACCESS_CONTAINER_PORT)"
         docker run -d --name "$name" --hostname "$name" \
+            --restart unless-stopped \
             --network "$NETWORK" \
             --security-opt seccomp=unconfined \
             -p "$hp:$ACCESS_CONTAINER_PORT" \

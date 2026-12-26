@@ -12,6 +12,7 @@ for i in 1 2 3 4 5; do
   name="raft-node-$i"
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker run -d --name "$name" \
+    --restart unless-stopped \
     --network "$NETWORK" \
     --security-opt seccomp=unconfined \
     -p "$((29998 + i))":29999 \
